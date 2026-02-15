@@ -1,4 +1,4 @@
-name: Build and Publish Distroless cooler
+name: Build and Publish cooler
 
 on:
   push:

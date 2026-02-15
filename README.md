@@ -1,5 +1,5 @@
 # cooler
-Small, distroless-when-possible container for `cooler`.
+Small compatibility-focused container for `cooler`.
 
 ## how to use
 ```bash
