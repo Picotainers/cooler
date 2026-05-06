@@ -1,34 +1,41 @@
-# syntax=docker/dockerfile:1
-# Compatibility-first template for cooler.
-# Installs package from Bioconda and copies the full conda runtime to avoid missing libs/interpreters.
+FROM debian:bookworm-slim AS builder
 
-FROM mambaorg/micromamba:2.0.5-debian12-slim AS builder
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    ca-certificates \
+    git \
+    python3 \
+    python3-pip \
+    python3-venv \
+    && rm -rf /var/lib/apt/lists/*
 
-RUN micromamba install -y -n base -c conda-forge -c bioconda \
-    cooler \
-    && micromamba clean --all --yes
+RUN python3 -m venv /opt/venv
+ENV PATH="/opt/venv/bin:${PATH}"
+ENV PIP_NO_CACHE_DIR=1
 
-# Resolve a runnable command for this package.
-# Prefer exact match, then underscore variant, then prefix match.
-RUN set -eux; \
-    BIN=""; \
-    if [ -x "/opt/conda/bin/cooler" ]; then BIN="/opt/conda/bin/cooler"; fi; \
-    if [ -z "$BIN" ]; then CAND="/opt/conda/bin/$(echo cooler | tr '-' '_')"; [ -x "$CAND" ] && BIN="$CAND" || true; fi; \
-    if [ -z "$BIN" ]; then BIN="$(find /opt/conda/bin -maxdepth 1 -type f -perm -111 -name 'cooler*' | head -n1 || true)"; fi; \
-    test -n "$BIN"; \
-    printf '%s\n' "$BIN" > /tmp/tool-entry-path
+WORKDIR /tmp
+RUN git clone --depth 1 https://github.com/open2c/cooler.git /tmp/cooler-src
+RUN pip install --upgrade pip setuptools wheel
+RUN pip install /tmp/cooler-src
 
-FROM mambaorg/micromamba:2.0.5-debian12-slim
+FROM debian:bookworm-slim
 
-COPY --from=builder /opt/conda /opt/conda
-COPY --from=builder /tmp/tool-entry-path /tmp/tool-entry-path
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    python3 \
+    && rm -rf /var/lib/apt/lists/*
 
-USER root
-ENV PATH="/opt/conda/bin:${PATH}"
-ENV LD_LIBRARY_PATH="/opt/conda/lib:/opt/conda/lib64"
-RUN set -eux; \
-    BIN="$(cat /tmp/tool-entry-path)"; \
-    printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$BIN" > /usr/local/bin/cooler
-RUN chmod +x /usr/local/bin/cooler && rm -f /tmp/tool-entry-path
+COPY --from=builder /opt/venv /opt/venv
+ENV PATH="/opt/venv/bin:${PATH}"
+
+RUN printf '%s\n' \
+    '#!/usr/bin/env bash' \
+    'set -e' \
+    'if [ "${1:-}" = "cooler" ]; then shift; fi' \
+    'exec /opt/venv/bin/cooler "$@"' \
+    > /usr/local/bin/entrypoint.sh \
+    && chmod +x /usr/local/bin/entrypoint.sh
+
 WORKDIR /data
-ENTRYPOINT ["/usr/local/bin/cooler"]
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+CMD ["--help"]
